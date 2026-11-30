@@ -12,12 +12,16 @@ class AnalysisRequest {
   const AnalysisRequest({
     required this.videoPath,
     required this.videoName,
+    required this.playerId,
+    required this.playerName,
     required this.targetPlayer,
     this.athleteMassKg,
   });
 
   final String videoPath;
   final String videoName;
+  final String playerId;
+  final String playerName;
   final TargetPlayerPosition targetPlayer;
   final double? athleteMassKg;
 }

@@ -27,7 +27,7 @@ def test_optional_mass_never_changes_movement_metrics():
     b = analyse_metric_motion(trajectory(30), 30, 75, .95)
     assert a['metrics'] == b['metrics']
     assert a['forceVelocity']['status'] == 'unavailable'
-    assert b['forceVelocity']['status'] == 'experimental'
+    assert b['forceVelocity']['status'] == 'unavailable'
 
 
 @pytest.mark.parametrize('invalid', [float('nan'), float('inf')])
@@ -84,6 +84,32 @@ def synthetic_court():
     return frame, h
 
 
+def synthetic_court_without_left_doubles_sideline():
+    """A three-longitudinal-line court must not become an asymmetric court."""
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    frame[:] = (115, 60, 25)
+    world = np.float32([[0, 0], [10.97, 0], [10.97, 23.77], [0, 23.77]])
+    image = np.float32([[490, 190], [790, 190], [1180, 660], [100, 660]])
+    h = cv2.getPerspectiveTransform(world, image)
+    lines = [
+        ((0, 0), (10.97, 0)), ((0, 23.77), (10.97, 23.77)),
+        # Deliberately omit the left doubles sideline at x=0.
+        ((10.97, 0), (10.97, 23.77)),
+        ((1.37, 0), (1.37, 23.77)), ((9.60, 0), (9.60, 23.77)),
+        ((1.37, 18.285), (9.60, 18.285)), ((1.37, 5.485), (9.60, 5.485)),
+    ]
+    for a, b in lines:
+        points = cv2.perspectiveTransform(np.float32([[a, b]]), h)[0]
+        cv2.line(
+            frame,
+            tuple(points[0].astype(int)),
+            tuple(points[1].astype(int)),
+            (255, 255, 255),
+            3,
+        )
+    return frame
+
+
 def test_detected_line_intersections_recover_known_court():
     frame, h = synthetic_court()
     calibration = CourtDetector().detect_from_frames([frame]*3)
@@ -93,6 +119,11 @@ def test_detected_line_intersections_recover_known_court():
         pixel = cv2.perspectiveTransform(np.float32([[point]]), h)[0][0]
         measured = calibration.image_to_court(tuple(pixel))
         assert measured == pytest.approx(point, abs=.4)
+
+
+def test_asymmetric_single_and_doubles_sidelines_are_not_accepted():
+    frame = synthetic_court_without_left_doubles_sideline()
+    assert CourtDetector().detect_from_frames([frame] * 3) is None
 
 
 def test_blank_frame_is_not_calibrated():
@@ -136,6 +167,6 @@ def test_real_video_loop_uses_shared_series_and_preserves_video_export(tmp_path,
     player = result['players'][0]
     assert player['speed']['unit'] == 'm/s'
     assert player['speed']['average'] == pytest.approx(2, abs=.02)
-    assert player['forceVelocity']['status'] == ('experimental' if mass else 'unavailable')
+    assert player['forceVelocity']['status'] == 'unavailable'
     assert (tmp_path/'out'/result['annotatedVideoFilename']).stat().st_size > 0
     assert result['athleteMassKg'] == mass

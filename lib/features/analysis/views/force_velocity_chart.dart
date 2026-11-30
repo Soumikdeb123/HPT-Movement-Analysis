@@ -4,100 +4,110 @@ import 'package:flutter/material.dart';
 
 import '../models/analysis_result.dart';
 
+/// Coach-facing session-average movement Force–Velocity profile.
 class ForceVelocityChart extends StatelessWidget {
-  const ForceVelocityChart({super.key, required this.analysis});
+  const ForceVelocityChart({
+    super.key,
+    required this.analysis,
+    this.onViewEvents,
+  });
 
   final ForceVelocityAnalysis analysis;
+  final VoidCallback? onViewEvents;
+
+  static const _matchColor = Color(0xFF006C4C);
+  static const _baselineColor = Color(0xFFC44F00);
 
   @override
   Widget build(BuildContext context) {
-    final available =
-        analysis.status == MetricStatus.experimental &&
-        analysis.samples.length >= 2;
-    final colors = Theme.of(context).colorScheme;
+    final current = _validPoints(analysis.currentCurve);
+    final baseline = _validPoints(analysis.baselineCurve);
+    final available = current.length >= 2;
+    final hasBaselineComparison = const {
+      'above',
+      'below',
+      'close',
+    }.contains(analysis.comparisonStatus);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-      ),
+    return Card(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.show_chart),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Estimated Force-Velocity',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                _StatusLabel(status: analysis.status),
-              ],
+            Text(
+              'Movement Force–Velocity',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             if (available) ...[
-              SizedBox(
-                height: 250,
-                child: CustomPaint(
-                  key: const Key('force-velocity-chart'),
-                  painter: _ForceVelocityPainter(
-                    samples: analysis.samples,
-                    propulsiveColor: colors.primary,
-                    brakingColor: colors.error,
-                    steadyColor: colors.outline,
-                    gridColor: colors.outlineVariant,
-                    labelColor: colors.onSurfaceVariant,
-                  ),
-                  child: const SizedBox.expand(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                children: [
-                  _LegendDot(color: colors.primary, label: 'Propulsive'),
-                  _LegendDot(color: colors.error, label: 'Braking'),
-                  _LegendDot(color: colors.outline, label: 'Near steady'),
-                ],
+              RepaintBoundary(
+                child: _ForceVelocityPlot(current: current, baseline: baseline),
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 20,
-                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                spacing: 18,
+                runSpacing: 8,
                 children: [
-                  _Summary(
-                    label: 'Max velocity',
-                    value: _value(analysis.maximumVelocityMps, 'm/s'),
-                  ),
-                  _Summary(
-                    label: 'Peak propulsive',
-                    value: _value(analysis.peakPropulsiveForceN, 'N'),
-                  ),
-                  _Summary(
-                    label: 'Peak braking',
-                    value: _value(analysis.peakBrakingForceN, 'N'),
-                  ),
+                  _Legend(color: _matchColor, label: 'This match'),
+                  if (baseline.length >= 2) ...[
+                    _Legend(
+                      color: _baselineColor,
+                      label: 'Personal baseline',
+                      dashed: true,
+                    ),
+                  ],
                 ],
               ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Match performance',
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (hasBaselineComparison)
+                    IconButton(
+                      key: const Key('force-velocity-info-button'),
+                      tooltip: 'Possible explanations',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _showPossibleExplanations(context),
+                      icon: const Icon(Icons.info_outline, size: 20),
+                    ),
+                ],
+              ),
+              Text(
+                _headline(analysis),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              if (_detail(analysis).isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(_detail(analysis)),
+              ],
             ] else
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.info_outline),
-                title: const Text('Metric Force–Velocity is not available'),
-                subtitle: Text(
-                  analysis.note ?? 'The court mapping or metric trajectory was not reliable enough.',
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Text(
+                  'Movement Force–Velocity is unavailable for this video.',
                 ),
               ),
-            const SizedBox(height: 10),
-            Text(
-              available ? analysis.note ?? '' : 'Movement results remain available above in the units shown.',
-              style: Theme.of(context).textTheme.bodySmall,
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const Key('review-key-movements-button'),
+              onPressed: analysis.events.isEmpty ? null : onViewEvents,
+              icon: const Icon(Icons.play_circle_outline),
+              label: const Text('Review key movement moments'),
             ),
           ],
         ),
@@ -105,191 +115,307 @@ class ForceVelocityChart extends StatelessWidget {
     );
   }
 
-  static String _value(double? value, String unit) =>
-      value == null ? '—' : '${value.toStringAsFixed(1)} $unit';
-}
+  static List<ForceVelocityCurvePoint> _validPoints(
+    List<ForceVelocityCurvePoint> source,
+  ) {
+    final points =
+        source
+            .where(
+              (point) =>
+                  point.velocityMps.isFinite &&
+                  point.forceNPerKg.isFinite &&
+                  point.velocityMps >= 0 &&
+                  point.forceNPerKg >= 0,
+            )
+            .toList(growable: false)
+          ..sort((a, b) => a.velocityMps.compareTo(b.velocityMps));
+    return points.length <= 40
+        ? points
+        : points.take(40).toList(growable: false);
+  }
 
-class _StatusLabel extends StatelessWidget {
-  const _StatusLabel({required this.status});
+  static String _headline(ForceVelocityAnalysis analysis) {
+    final supplied = analysis.comparisonSummary?.trim();
+    return supplied == null || supplied.isEmpty
+        ? 'Personal baseline is being built (3 analyses required)'
+        : supplied;
+  }
 
-  final MetricStatus status;
+  static String _detail(ForceVelocityAnalysis analysis) =>
+      analysis.comparisonDetail?.trim() ?? '';
 
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final available = status == MetricStatus.experimental;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: available
-            ? colors.tertiaryContainer
-            : colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        available ? 'Experimental' : 'Unavailable',
-        style: Theme.of(context).textTheme.labelSmall,
+  void _showPossibleExplanations(BuildContext context) {
+    const aboveExplanations = [
+      'The first movement was quicker.',
+      'Acceleration was maintained after the initial movement.',
+      'Chasing and recovery movement was more assertive.',
+      'Body position and push-off may have been more effective.',
+      'Key movements were performed at a higher intensity.',
+    ];
+    const belowExplanations = [
+      'Acceleration was not maintained after the initial movement.',
+      'The player reached position more slowly than usual.',
+      'Body position or footwork may have reduced propulsion.',
+      'Movement performance may have dropped later in the session.',
+      'The movement may have been tactical rather than full effort.',
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: 0.82,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Possible explanations',
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                const _ExplanationGroup(
+                  title: 'When performance is above usual',
+                  explanations: aboveExplanations,
+                ),
+                const SizedBox(height: 8),
+                const _ExplanationGroup(
+                  title: 'When performance is below usual',
+                  explanations: belowExplanations,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class _LegendDot extends StatelessWidget {
-  const _LegendDot({required this.color, required this.label});
+class _ForceVelocityPlot extends StatelessWidget {
+  const _ForceVelocityPlot({required this.current, required this.baseline});
+
+  final List<ForceVelocityCurvePoint> current;
+  final List<ForceVelocityCurvePoint> baseline;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = <ForceVelocityCurvePoint>[...current, ...baseline];
+    final xMin = all.map((point) => point.velocityMps).reduce(math.min);
+    final rawXMax = all.map((point) => point.velocityMps).reduce(math.max);
+    final xMax = rawXMax > xMin ? rawXMax : xMin + 1;
+    final yMax = math.max(
+      1.0,
+      all.map((point) => point.forceNPerKg).reduce(math.max) * 1.15,
+    );
+    final colors = Theme.of(context).colorScheme;
+
+    return SizedBox(
+      key: const Key('force-velocity-chart'),
+      height: 220 * math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Force (N/kg)', style: Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height: 4),
+          Expanded(
+            child: Row(
+              children: [
+                IntrinsicWidth(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(yMax.toStringAsFixed(1)),
+                      Text((yMax / 2).toStringAsFixed(1)),
+                      const Text('0'),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      Offset position(ForceVelocityCurvePoint point) => Offset(
+                        (point.velocityMps - xMin) /
+                            (xMax - xMin) *
+                            constraints.maxWidth,
+                        constraints.maxHeight -
+                            point.forceNPerKg / yMax * constraints.maxHeight,
+                      );
+                      final currentOffsets = current.map(position).toList();
+                      final baselineOffsets = baseline.map(position).toList();
+                      return ClipRect(
+                        child: Stack(
+                          children: [
+                            for (final fraction in const [0.0, .5, 1.0])
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: constraints.maxHeight * fraction,
+                                child: Container(
+                                  height: 1,
+                                  color: colors.outlineVariant,
+                                ),
+                              ),
+                            ..._lineWidgets(
+                              baselineOffsets,
+                              ForceVelocityChart._baselineColor,
+                              dashed: true,
+                              thickness: 3.2,
+                            ),
+                            ..._lineWidgets(
+                              currentOffsets,
+                              ForceVelocityChart._matchColor,
+                              thickness: 3.6,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 40, top: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  xMin.toStringAsFixed(1),
+                  key: const Key('force-velocity-x-min'),
+                ),
+                Text(
+                  xMax.toStringAsFixed(1),
+                  key: const Key('force-velocity-x-max'),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            'Speed (m/s)',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static List<Widget> _lineWidgets(
+    List<Offset> points,
+    Color color, {
+    bool dashed = false,
+    double thickness = 2.5,
+  }) {
+    final widgets = <Widget>[];
+    for (var index = 1; index < points.length; index++) {
+      final start = points[index - 1];
+      final end = points[index];
+      final delta = end - start;
+      final length = delta.distance;
+      if (!length.isFinite || length <= 0) continue;
+      final pieces = dashed ? math.max(1, (length / 12).floor()) : 1;
+      for (var piece = 0; piece < pieces; piece++) {
+        if (dashed && piece.isOdd) continue;
+        final from = Offset.lerp(start, end, piece / pieces)!;
+        final to = Offset.lerp(start, end, (piece + 1) / pieces)!;
+        final segment = to - from;
+        widgets.add(
+          Positioned(
+            left: from.dx,
+            top: from.dy - thickness / 2,
+            child: Transform.rotate(
+              alignment: Alignment.centerLeft,
+              angle: math.atan2(segment.dy, segment.dx),
+              child: Container(
+                width: segment.distance,
+                height: thickness,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return widgets;
+  }
+}
+
+class _ExplanationGroup extends StatelessWidget {
+  const _ExplanationGroup({required this.title, required this.explanations});
+
+  final String title;
+  final List<String> explanations;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        title,
+        style: Theme.of(context).textTheme.titleSmall
+            ?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 8),
+      for (final explanation in explanations)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Icon(Icons.circle, size: 6),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(explanation)),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend({
+    required this.color,
+    required this.label,
+    this.dashed = false,
+  });
 
   final Color color;
   final String label;
+  final bool dashed;
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 9,
-          height: 9,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      SizedBox(
+        width: 24,
+        child: Row(
+          children: [
+            Expanded(child: Container(height: 2.5, color: color)),
+            if (dashed) ...[
+              const SizedBox(width: 4),
+              Expanded(child: Container(height: 2.5, color: color)),
+            ],
+          ],
         ),
-        const SizedBox(width: 5),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    );
-  }
-}
-
-class _Summary extends StatelessWidget {
-  const _Summary({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
-        Text(value, style: Theme.of(context).textTheme.titleSmall),
-      ],
-    );
-  }
-}
-
-class _ForceVelocityPainter extends CustomPainter {
-  _ForceVelocityPainter({
-    required this.samples,
-    required this.propulsiveColor,
-    required this.brakingColor,
-    required this.steadyColor,
-    required this.gridColor,
-    required this.labelColor,
-  });
-
-  final List<ForceVelocitySample> samples;
-  final Color propulsiveColor;
-  final Color brakingColor;
-  final Color steadyColor;
-  final Color gridColor;
-  final Color labelColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const left = 48.0;
-    const top = 28.0;
-    const right = 12.0;
-    const bottom = 50.0;
-    final plot = Rect.fromLTRB(
-      left,
-      top,
-      size.width - right,
-      size.height - bottom,
-    );
-    if (plot.width <= 0 || plot.height <= 0) return;
-
-    final maximumVelocity = math.max(
-      1.0,
-      samples.map((sample) => sample.velocityMps).reduce(math.max) * 1.08,
-    );
-    final maximumForce = math.max(
-      100.0,
-      samples
-              .map((sample) => sample.estimatedNetForceN.abs())
-              .reduce(math.max) *
-          1.12,
-    );
-
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (var index = 0; index <= 4; index++) {
-      final x = plot.left + plot.width * index / 4;
-      final y = plot.top + plot.height * index / 4;
-      canvas.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), gridPaint);
-      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      _label(
-        canvas,
-        (maximumForce * (1 - index / 2)).toStringAsFixed(0),
-        Offset(0, y - 6),
-        labelColor,
-      );
-      _label(
-        canvas,
-        (maximumVelocity * index / 4).toStringAsFixed(1),
-        Offset(x - 7, plot.bottom + 6),
-        labelColor,
-      );
-    }
-
-    final zeroY = plot.top + plot.height / 2;
-    canvas.drawLine(
-      Offset(plot.left, zeroY),
-      Offset(plot.right, zeroY),
-      Paint()
-        ..color = labelColor
-        ..strokeWidth = 1.5,
-    );
-
-    for (final sample in samples) {
-      final x = plot.left + sample.velocityMps / maximumVelocity * plot.width;
-      final y =
-          zeroY - sample.estimatedNetForceN / maximumForce * plot.height / 2;
-      final color = switch (sample.phase) {
-        'propulsive' => propulsiveColor,
-        'braking' => brakingColor,
-        _ => steadyColor,
-      };
-      canvas.drawCircle(Offset(x, y), 2.6, Paint()..color = color);
-    }
-
-    _label(
-      canvas,
-      'Estimated tangential net force (N)',
-      const Offset(0, 0),
-      labelColor,
-    );
-    _label(
-      canvas,
-      'Speed (m/s)',
-      Offset(plot.left + plot.width / 2 - 30, plot.bottom + 25),
-      labelColor,
-    );
-  }
-
-  static void _label(Canvas canvas, String text, Offset offset, Color color) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(fontSize: 10, color: color),
       ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    painter.paint(canvas, offset);
-  }
-
-  @override
-  bool shouldRepaint(covariant _ForceVelocityPainter oldDelegate) =>
-      oldDelegate.samples != samples ||
-      oldDelegate.propulsiveColor != propulsiveColor ||
-      oldDelegate.brakingColor != brakingColor ||
-      oldDelegate.gridColor != gridColor;
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ),
+    ],
+  );
 }

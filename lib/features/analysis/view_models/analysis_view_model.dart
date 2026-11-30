@@ -5,6 +5,8 @@ import '../models/analysis_result.dart';
 import '../repositories/analysis_gateway.dart';
 import '../repositories/http_analysis_gateway.dart';
 import '../services/analysis_video_picker.dart';
+import '../services/analysis_notifications.dart';
+import '../../players/models/player_profile.dart';
 
 enum AnalysisStatus {
   idle,
@@ -31,6 +33,7 @@ class AnalysisViewModel extends ChangeNotifier {
   InputVideoMetadata? validatedVideoMetadata;
   String? errorMessage;
   TargetPlayerPosition targetPlayer = TargetPlayerPosition.nearCourt;
+  PlayerProfile? player;
   double? athleteMassKg;
   String? massError;
   AnalysisCancellationToken? _cancellationToken;
@@ -46,6 +49,7 @@ class AnalysisViewModel extends ChangeNotifier {
   bool get isSelectingVideo => status == AnalysisStatus.selectingVideo;
   bool get canStart =>
       selectedVideo != null &&
+      player != null &&
       !isProcessing &&
       !isSelectingVideo &&
       !isClearingResult &&
@@ -55,7 +59,24 @@ class AnalysisViewModel extends ChangeNotifier {
     return players == null || players.isEmpty ? null : players.first;
   }
 
-  Future<void> selectVideo() async {
+  void selectPlayer(PlayerProfile value) {
+    if (isProcessing) return;
+    player = value;
+    notifyListeners();
+  }
+
+  void restoreSelectedVideo(SelectedVideo video) {
+    if (isProcessing || isSelectingVideo || isClearingResult) return;
+    selectedVideo = video;
+    result = null;
+    validatedVideoMetadata = null;
+    progress = 0;
+    errorMessage = null;
+    status = AnalysisStatus.videoSelected;
+    notifyListeners();
+  }
+
+  Future<void> selectVideo({AnalysisVideoPicker? picker}) async {
     if (isProcessing || isSelectingVideo || isClearingResult) return;
 
     final previousStatus = status;
@@ -64,7 +85,7 @@ class AnalysisViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final video = await _videoPicker.pickVideo();
+      final video = await (picker ?? _videoPicker).pickVideo();
       if (video == null) {
         status = selectedVideo == null
             ? AnalysisStatus.idle
@@ -107,8 +128,9 @@ class AnalysisViewModel extends ChangeNotifier {
 
   Future<void> startAnalysis() async {
     final video = selectedVideo;
+    final selectedPlayer = player;
     final massKg = athleteMassKg;
-    if (video == null || !canStart) return;
+    if (video == null || selectedPlayer == null || !canStart) return;
 
     status = AnalysisStatus.validating;
     progress = 0;
@@ -121,27 +143,34 @@ class AnalysisViewModel extends ChangeNotifier {
     final cancellationToken = AnalysisCancellationToken();
     _cancellationToken = cancellationToken;
 
+    void markProcessing() {
+      if (status != AnalysisStatus.validating) return;
+      status = AnalysisStatus.processing;
+      AnalysisNotifications.show(AnalysisNotice.processing);
+    }
+
+    AnalysisNotifications.show(AnalysisNotice.validating);
     try {
       final completedResult = await _gateway.analyseVideo(
         AnalysisRequest(
           videoPath: video.path,
           videoName: video.name,
+          playerId: selectedPlayer.id,
+          playerName: selectedPlayer.name,
           targetPlayer: targetPlayer,
           athleteMassKg: massKg,
         ),
         onVideoValidated: (metadata) {
           if (operationGeneration != _operationGeneration) return;
           validatedVideoMetadata = metadata;
-          status = AnalysisStatus.processing;
+          markProcessing();
           notifyListeners();
         },
         onProgress: (value) {
           if (operationGeneration != _operationGeneration) return;
           // Keep compatibility with older servers that do not return the new
           // metadata object, while still leaving the validation phase.
-          if (status == AnalysisStatus.validating) {
-            status = AnalysisStatus.processing;
-          }
+          markProcessing();
           progress = value.clamp(0, 1);
           notifyListeners();
         },
@@ -153,17 +182,21 @@ class AnalysisViewModel extends ChangeNotifier {
           completedResult.inputVideo ?? validatedVideoMetadata;
       progress = 1;
       status = AnalysisStatus.completed;
+      AnalysisNotifications.show(AnalysisNotice.completed);
     } on AnalysisCancelledException {
       if (operationGeneration != _operationGeneration) return;
       _resetFields();
+      AnalysisNotifications.clearProgress();
     } on AnalysisGatewayException catch (error) {
       if (operationGeneration != _operationGeneration) return;
       status = AnalysisStatus.failed;
       errorMessage = error.message;
+      AnalysisNotifications.show(AnalysisNotice.failed);
     } on Object catch (error) {
       if (operationGeneration != _operationGeneration) return;
       status = AnalysisStatus.failed;
       errorMessage = 'Analysis failed unexpectedly. $error';
+      AnalysisNotifications.show(AnalysisNotice.failed);
     }
 
     if (operationGeneration == _operationGeneration) {
@@ -176,14 +209,17 @@ class AnalysisViewModel extends ChangeNotifier {
     final cancellationToken = _cancellationToken;
     if (cancellationToken == null || !isProcessing || isCancelling) return;
 
+    final operationGeneration = ++_operationGeneration;
     status = AnalysisStatus.cancelling;
+    AnalysisNotifications.clearProgress();
     notifyListeners();
-    ++_operationGeneration;
     try {
       await _gateway.cancelAnalysis(cancellationToken);
+      if (operationGeneration != _operationGeneration) return;
       _cancellationToken = null;
       _resetFields();
     } on Object catch (error) {
+      if (operationGeneration != _operationGeneration) return;
       status = AnalysisStatus.failed;
       errorMessage = 'Could not cancel the analysis. $error';
     }
@@ -199,6 +235,7 @@ class AnalysisViewModel extends ChangeNotifier {
   }
 
   void reset() {
+    if (isProcessing) AnalysisNotifications.clearProgress();
     ++_operationGeneration;
     _cancellationToken?.requestCancellation();
     _cancellationToken = null;
@@ -225,6 +262,7 @@ class AnalysisViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (isProcessing) AnalysisNotifications.clearProgress();
     _disposed = true;
     ++_operationGeneration;
     _cancellationToken?.requestCancellation();

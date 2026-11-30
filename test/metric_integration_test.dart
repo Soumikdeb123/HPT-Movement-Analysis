@@ -83,8 +83,9 @@ void main() {
           ),
         ),
       );
+      expect(find.text('Movement Force–Velocity'), findsOneWidget);
       expect(
-        find.text('Estimated Force-Velocity'),
+        find.text('Movement Force–Velocity is unavailable for this video.'),
         findsOneWidget,
       );
       expect(find.byKey(const Key('force-velocity-chart')), findsNothing);

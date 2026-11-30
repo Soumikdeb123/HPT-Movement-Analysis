@@ -91,6 +91,7 @@ def test_upload_poll_download_and_delete(tmp_path):
             files={"video": ("example.mp4", b"test-video", "video/mp4")},
         )
         assert response.status_code == 202
+        assert "courtCorners" not in response.json()
         assert response.json()["inputVideo"]["codecName"] == "H.264 (AVC)"
         analysis_id = response.json()["analysisId"]
 
@@ -104,12 +105,19 @@ def test_upload_poll_download_and_delete(tmp_path):
         assert snapshot["status"] == "completed"
         assert snapshot["progress"] == 1.0
         assert snapshot["result"]["annotatedVideoUrl"].endswith("/video")
+        assert snapshot["result"]["coachReportUrl"].endswith(
+            "/reports/coach_report.pdf"
+        )
 
         video_response = client.get(f"/api/analyses/{analysis_id}/video")
         assert video_response.status_code == 200
         assert video_response.content == b"annotated"
-        for filename in ("movement_trajectories.png", "speed_deceleration.png", "analysis.json", "reports.zip"):
+        for filename in ("movement_trajectories.png", "speed_deceleration.png",
+                         "coach_report.pdf", "reports.zip"):
             assert client.get(f"/api/analyses/{analysis_id}/reports/{filename}").status_code == 200
+        assert client.get(
+            f"/api/analyses/{analysis_id}/reports/analysis.json"
+        ).status_code == 404
         assert client.get(f"/api/analyses/{analysis_id}/reports/input.mp4").status_code == 404
         assert snapshot['result']['reportImages'][0]['url'].endswith('/reports/movement_trajectories.png')
 
